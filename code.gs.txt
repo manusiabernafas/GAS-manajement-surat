@@ -1,0 +1,570 @@
+// Code.gs - Main Google Apps Script file
+
+// Configuration
+const SPREADSHEET_ID = 'GANTI DENGAN ID ANDA'; // Ganti dengan ID Google Sheets Anda
+const DRIVE_UPLOAD_FOLDER_ID = 'GANTI  DENGAN DRIVE ANDA'; // Folder Google Drive untuk unggahan
+const SHEETS = {
+  USERS: 'Users',
+  SURAT_MASUK: 'SuratMasuk',
+  SURAT_KELUAR: 'SuratKeluar'
+};
+
+/**
+ * Initialize the application and create necessary sheets
+ */
+function onOpen() {
+  // Set the spreadsheet's timezone to Jakarta
+  SpreadsheetApp.getActiveSpreadsheet().setSpreadsheetTimeZone('Asia/Jakarta');
+  SpreadsheetApp.getUi()
+    .createMenu('Manajemen Surat')
+    .addItem('Open Application', 'openApp')
+    .addToUi();
+  // Initialize sheets if they don't exist
+  initializeSheets();
+}
+
+/**
+ * Open the main application
+ */
+function doGet() {
+  return HtmlService.createHtmlOutputFromFile("Index")
+    .setTitle("MANAJEMEN SURAT")
+    .addMetaTag("viewport", "width=device-width, initial-scale=1.0")
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
+    .setFaviconUrl('https://upload.wikimedia.org/wikipedia/commons/9/98/Kota_Bengkulu.png');
+}
+
+/**
+ * Include HTML files
+ */
+function include(filename) {
+  return HtmlService.createHtmlOutputFromFile(filename).getContent();
+}
+
+/**
+ * Gets the correct MIME type based on file extension.
+ */
+function getMimeType(fileName) {
+  const extension = fileName.split('.').pop().toLowerCase();
+  switch (extension) {
+    case 'pdf':
+      return MimeType.PDF;
+    case 'doc':
+      return MimeType.MICROSOFT_WORD;
+    case 'docx':
+      return MimeType.MICROSOFT_WORD;
+    case 'xls':
+      return MimeType.MICROSOFT_EXCEL;
+    case 'xlsx':
+      return MimeType.MICROSOFT_EXCEL;
+    case 'jpg':
+    case 'jpeg':
+      return MimeType.JPEG;
+    case 'png':
+      return MimeType.PNG;
+    default:
+      return MimeType.GOOGLE_DRIVE_FILE;
+  }
+}
+
+/**
+ * Uploads a file to Google Drive and returns its URL.
+ */
+function uploadFile(data, fileName) {
+  const folder = DriveApp.getFolderById(DRIVE_UPLOAD_FOLDER_ID);
+  const mimeType = getMimeType(fileName);
+  const blob = Utilities.newBlob(Utilities.base64Decode(data), mimeType, fileName);
+  const file = folder.createFile(blob);
+  return file.getUrl();
+}
+
+/**
+ * Initialize required sheets
+ */
+function initializeSheets() {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+
+  // Create Users sheet
+  if (!ss.getSheetByName(SHEETS.USERS)) {
+    const usersSheet = ss.insertSheet(SHEETS.USERS);
+    usersSheet.getRange(1, 1, 1, 6).setValues([
+      ['ID', 'Username', 'Password', 'Name', 'Role', 'Created Date']
+    ]);
+    // Add default admin user
+    usersSheet.getRange(2, 1, 1, 6).setValues([
+      [1, 'admin', 'admin123', 'Administrator', 'Admin', new Date()]
+    ]);
+  }
+
+  // Create Surat Masuk sheet
+  if (!ss.getSheetByName(SHEETS.SURAT_MASUK)) {
+    const suratMasukSheet = ss.insertSheet(SHEETS.SURAT_MASUK);
+    suratMasukSheet.getRange(1, 1, 1, 9).setValues([
+      ['ID', 'Nomor Surat', 'Tanggal Terima', 'Pengirim', 'Perihal', 'Status', 'Keterangan', 'URL Dokumen', 'Created By']
+    ]);
+    // Set the date format for the 'Tanggal Terima' column
+    suratMasukSheet.getRange('C:C').setNumberFormat('dd/MM/yyyy');
+  }
+
+  // Create Surat Keluar sheet
+  if (!ss.getSheetByName(SHEETS.SURAT_KELUAR)) {
+    const suratKeluarSheet = ss.insertSheet(SHEETS.SURAT_KELUAR);
+    suratKeluarSheet.getRange(1, 1, 1, 9).setValues([
+      ['ID', 'Nomor Surat', 'Tanggal Kirim', 'Tujuan', 'Perihal', 'Status', 'Keterangan', 'URL Dokumen', 'Created By']
+    ]);
+    // Set the date format for the 'Tanggal Kirim' column
+    suratKeluarSheet.getRange('C:C').setNumberFormat('dd/MM/yyyy');
+  }
+}
+
+/**
+ * User Authentication
+ */
+function authenticateUser(username, password) {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const usersSheet = ss.getSheetByName(SHEETS.USERS);
+    const data = usersSheet.getDataRange().getValues();
+
+    for (let i = 1; i < data.length; i++) {
+      if (data[i][1] === username && data[i][2] === password) {
+        return {
+          success: true,
+          user: {
+            id: data[i][0],
+            username: data[i][1],
+            name: data[i][3],
+            role: data[i][4]
+          }
+        };
+      }
+    }
+
+    return { success: false, message: 'Username atau password salah' };
+  } catch (error) {
+    return { success: false, message: 'Error: ' + error.toString() };
+  }
+}
+
+/**
+ * Get Dashboard Statistics
+ */
+function getDashboardStats() {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const suratMasukSheet = ss.getSheetByName(SHEETS.SURAT_MASUK);
+    const suratKeluarSheet = ss.getSheetByName(SHEETS.SURAT_KELUAR);
+    const usersSheet = ss.getSheetByName(SHEETS.USERS);
+
+    const totalSuratMasuk = Math.max(0, suratMasukSheet.getLastRow() - 1);
+    const totalSuratKeluar = Math.max(0, suratKeluarSheet.getLastRow() - 1);
+    const totalUsers = Math.max(0, usersSheet.getLastRow() - 1);
+    return {
+      totalSuratMasuk,
+      totalSuratKeluar,
+      totalUsers,
+      totalSurat: totalSuratMasuk + totalSuratKeluar
+    };
+  } catch (error) {
+    throw new Error('Error getting dashboard stats: ' + error.toString());
+  }
+}
+
+/**
+ * Surat Masuk Functions
+ */
+function getSuratMasuk() {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheet = ss.getSheetByName(SHEETS.SURAT_MASUK);
+    const data = sheet.getDataRange().getValues();
+
+    // Perbaikan: Ubah format tanggal menjadi string ISO
+    return data.slice(1).map(row => ({
+      id: row[0],
+      nomorSurat: row[1],
+      tanggalTerima: row[2] ? new Date(row[2]).toISOString() : null,
+      pengirim: row[3],
+      perihal: row[4],
+      status: row[5],
+      keterangan: row[6],
+      urlDokumen: row[7] || '',
+      createdBy: row[8]
+    }));
+  } catch (error) {
+    throw new Error('Error getting surat masuk: ' + error.toString());
+  }
+}
+
+function addSuratMasuk(data) {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheet = ss.getSheetByName(SHEETS.SURAT_MASUK);
+    const lastRow = sheet.getLastRow();
+    const newId = lastRow === 1 ? 1 : sheet.getRange(lastRow, 1).getValue() + 1;
+    // Normalisasi tanggal untuk menghilangkan waktu
+    const tanggalTerima = new Date(data.tanggalTerima);
+    tanggalTerima.setHours(0, 0, 0, 0);
+
+    let documentUrl = '';
+    if (data.file) {
+      documentUrl = uploadFile(data.file, data.fileName);
+    }
+
+    sheet.appendRow([
+      newId,
+      data.nomorSurat,
+      tanggalTerima,
+      data.pengirim,
+      data.perihal,
+      data.status,
+      data.keterangan,
+      documentUrl,
+      data.createdBy
+    ]);
+    return { success: true, message: 'Surat masuk berhasil ditambahkan' };
+  } catch (error) {
+    return { success: false, message: 'Error: ' + error.toString() };
+  }
+}
+
+function updateSuratMasuk(id, data, currentUserRole, currentUserUsername) {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheet = ss.getSheetByName(SHEETS.SURAT_MASUK);
+    const dataRange = sheet.getDataRange();
+    const values = dataRange.getValues();
+
+    for (let i = 1; i < values.length; i++) {
+      if (values[i][0] == id) {
+        const originalStatus = values[i][5];
+        const createdBy = values[i][8];
+
+        // Check permissions
+        if (currentUserRole !== 'Admin' && createdBy !== currentUserUsername) {
+          return { success: false, message: 'Anda tidak memiliki izin untuk mengedit surat ini.' };
+        }
+
+        // Only admin can change the status
+        if (currentUserRole !== 'Admin' && data.status !== originalStatus) {
+          return { success: false, message: 'Hanya admin yang dapat mengubah status surat.' };
+        }
+
+        // Normalisasi tanggal untuk menghilangkan waktu
+        const tanggalTerima = new Date(data.tanggalTerima);
+        tanggalTerima.setHours(0, 0, 0, 0);
+        
+        let documentUrl = values[i][7];
+        if (data.file) {
+          documentUrl = uploadFile(data.file, data.fileName);
+        }
+
+        sheet.getRange(i + 1, 2, 1, 7).setValues([[
+          data.nomorSurat,
+          tanggalTerima,
+          data.pengirim,
+          data.perihal,
+          data.status,
+          data.keterangan,
+          documentUrl
+        ]]);
+        return { success: true, message: 'Surat masuk berhasil diupdate' };
+      }
+    }
+
+    return { success: false, message: 'Data tidak ditemukan' };
+  } catch (error) {
+    return { success: false, message: 'Error: ' + error.toString() };
+  }
+}
+
+function deleteSuratMasuk(id, currentUserRole, currentUserUsername) {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheet = ss.getSheetByName(SHEETS.SURAT_MASUK);
+    const dataRange = sheet.getDataRange();
+    const values = dataRange.getValues();
+
+    for (let i = 1; i < values.length; i++) {
+      if (values[i][0] == id) {
+        const createdBy = values[i][8];
+        // Check permissions
+        if (currentUserRole !== 'Admin' && createdBy !== currentUserUsername) {
+          return { success: false, message: 'Anda tidak memiliki izin untuk menghapus surat ini.' };
+        }
+        
+        const urlDokumen = values[i][7];
+        const fileIdMatch = urlDokumen ? urlDokumen.match(/id=([^&]+)/) : null;
+        if (fileIdMatch) {
+          try {
+            const file = DriveApp.getFileById(fileIdMatch[1]);
+            file.setTrashed(true);
+          } catch (e) {
+            console.error('File not found or already deleted in Drive:', e);
+          }
+        }
+        
+        sheet.deleteRow(i + 1);
+        return { success: true, message: 'Surat masuk berhasil dihapus' };
+      }
+    }
+
+    return { success: false, message: 'Data tidak ditemukan' };
+  } catch (error) {
+    console.error('Error in deleteSuratMasuk:', error);
+    return { success: false, message: 'Error: ' + error.toString() };
+  }
+}
+
+/**
+ * Surat Keluar Functions
+ */
+function getSuratKeluar() {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheet = ss.getSheetByName(SHEETS.SURAT_KELUAR);
+    const data = sheet.getDataRange().getValues();
+
+    // Perbaikan: Ubah format tanggal menjadi string ISO
+    return data.slice(1).map(row => ({
+      id: row[0],
+      nomorSurat: row[1],
+      tanggalKirim: row[2] ? new Date(row[2]).toISOString() : null,
+      tujuan: row[3],
+      perihal: row[4],
+      status: row[5],
+      keterangan: row[6],
+      urlDokumen: row[7] || '',
+      createdBy: row[8]
+    }));
+  } catch (error) {
+    throw new Error('Error getting surat keluar: ' + error.toString());
+  }
+}
+
+function addSuratKeluar(data) {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheet = ss.getSheetByName(SHEETS.SURAT_KELUAR);
+    const lastRow = sheet.getLastRow();
+    const newId = lastRow === 1 ? 1 : sheet.getRange(lastRow, 1).getValue() + 1;
+    // Normalisasi tanggal untuk menghilangkan waktu
+    const tanggalKirim = new Date(data.tanggalKirim);
+    tanggalKirim.setHours(0, 0, 0, 0);
+
+    let documentUrl = '';
+    if (data.file) {
+      documentUrl = uploadFile(data.file, data.fileName);
+    }
+
+    sheet.appendRow([
+      newId,
+      data.nomorSurat,
+      tanggalKirim,
+      data.tujuan,
+      data.perihal,
+      data.status,
+      data.keterangan,
+      documentUrl,
+      data.createdBy
+    ]);
+    return { success: true, message: 'Surat keluar berhasil ditambahkan' };
+  } catch (error) {
+    return { success: false, message: 'Error: ' + error.toString() };
+  }
+}
+
+function updateSuratKeluar(id, data, currentUserRole, currentUserUsername) {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheet = ss.getSheetByName(SHEETS.SURAT_KELUAR);
+    const dataRange = sheet.getDataRange();
+    const values = dataRange.getValues();
+
+    for (let i = 1; i < values.length; i++) {
+      if (values[i][0] == id) {
+        const originalStatus = values[i][5];
+        const createdBy = values[i][8];
+
+        // Check permissions
+        if (currentUserRole !== 'Admin' && createdBy !== currentUserUsername) {
+          return { success: false, message: 'Anda tidak memiliki izin untuk mengedit surat ini.' };
+        }
+
+        // Only admin can change the status
+        if (currentUserRole !== 'Admin' && data.status !== originalStatus) {
+          return { success: false, message: 'Hanya admin yang dapat mengubah status surat.' };
+        }
+        
+        // Normalisasi tanggal untuk menghilangkan waktu
+        const tanggalKirim = new Date(data.tanggalKirim);
+        tanggalKirim.setHours(0, 0, 0, 0);
+
+        let documentUrl = values[i][7];
+        if (data.file) {
+          documentUrl = uploadFile(data.file, data.fileName);
+        }
+
+        sheet.getRange(i + 1, 2, 1, 7).setValues([[
+          data.nomorSurat,
+          tanggalKirim,
+          data.tujuan,
+          data.perihal,
+          data.status,
+          data.keterangan,
+          documentUrl
+        ]]);
+        return { success: true, message: 'Surat keluar berhasil diupdate' };
+      }
+    }
+    return { success: false, message: 'Data tidak ditemukan' };
+  } catch (error) {
+    return { success: false, message: 'Error: ' + error.toString() };
+  }
+}
+
+function deleteSuratKeluar(id, currentUserRole, currentUserUsername) {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheet = ss.getSheetByName(SHEETS.SURAT_KELUAR);
+    const dataRange = sheet.getDataRange();
+    const values = dataRange.getValues();
+
+    for (let i = 1; i < values.length; i++) {
+      if (values[i][0] == id) {
+        const createdBy = values[i][8];
+        // Check permissions
+        if (currentUserRole !== 'Admin' && createdBy !== currentUserUsername) {
+          return { success: false, message: 'Anda tidak memiliki izin untuk menghapus surat ini.' };
+        }
+        
+        const urlDokumen = values[i][7];
+        const fileIdMatch = urlDokumen ? urlDokumen.match(/id=([^&]+)/) : null;
+        if (fileIdMatch) {
+          try {
+            const file = DriveApp.getFileById(fileIdMatch[1]);
+            file.setTrashed(true);
+          } catch (e) {
+            console.error('File not found or already deleted in Drive:', e);
+          }
+        }
+        
+        sheet.deleteRow(i + 1);
+        return { success: true, message: 'Surat keluar berhasil dihapus' };
+      }
+    }
+
+    return { success: false, message: 'Data tidak ditemukan' };
+  } catch (error) {
+    console.error('Error in deleteSuratKeluar:', error);
+    return { success: false, message: 'Error: ' + error.toString() };
+  }
+}
+
+/**
+ * User Management Functions
+ */
+function getUsers() {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheet = ss.getSheetByName(SHEETS.USERS);
+    const data = sheet.getDataRange().getValues();
+
+    return data.slice(1).map(row => ({
+      id: row[0],
+      username: row[1],
+      password: row[2],
+      name: row[3],
+      role: row[4],
+      // createdDate: row[5]
+    }));
+  } catch (error) {
+    throw new Error('Error getting users: ' + error.toString());
+  }
+}
+
+function addUser(data) {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheet = ss.getSheetByName(SHEETS.USERS);
+    // Check if username already exists
+    const existingData = sheet.getDataRange().getValues();
+    for (let i = 1; i < existingData.length; i++) {
+      if (existingData[i][1] === data.username) {
+        return { success: false, message: 'Username sudah ada' };
+      }
+    }
+
+    const lastRow = sheet.getLastRow();
+    const newId = lastRow === 1 ? 1 : sheet.getRange(lastRow, 1).getValue() + 1;
+    sheet.appendRow([
+      newId,
+      data.username,
+      data.password,
+      data.name,
+      data.role,
+      new Date()
+    ]);
+    return { success: true, message: 'User berhasil ditambahkan' };
+  } catch (error) {
+    return { success: false, message: 'Error: ' + error.toString() };
+  }
+}
+
+function updateUser(id, data) {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheet = ss.getSheetByName(SHEETS.USERS);
+    const dataRange = sheet.getDataRange();
+    const values = dataRange.getValues();
+
+    // Check if username already exists (excluding current user)
+    for (let i = 1; i < values.length; i++) {
+      if (values[i][0] != id && values[i][1] === data.username) {
+        return { success: false, message: 'Username sudah ada' };
+      }
+    }
+
+    for (let i = 1; i < values.length; i++) {
+      if (values[i][0] == id) {
+        sheet.getRange(i + 1, 2, 1, 4).setValues([[
+          data.username,
+          data.password,
+          data.name,
+          data.role
+        ]]);
+        return { success: true, message: 'User berhasil diupdate' };
+      }
+    }
+
+    return { success: false, message: 'Data tidak ditemukan' };
+  } catch (error) {
+    return { success: false, message: 'Error: ' + error.toString() };
+  }
+}
+
+function deleteUser(id) {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheet = ss.getSheetByName(SHEETS.USERS);
+    const dataRange = sheet.getDataRange();
+    const values = dataRange.getValues();
+
+    for (let i = 1; i < values.length; i++) {
+      if (values[i][0] == id) {
+        // Don't allow deleting the admin user (ID 1)
+        if (id == 1) {
+          return { success: false, message: 'Tidak dapat menghapus admin utama' };
+        }
+        
+        sheet.deleteRow(i + 1);
+        return { success: true, message: 'User berhasil dihapus' };
+      }
+    }
+
+    return { success: false, message: 'Data tidak ditemukan' };
+  } catch (error) {
+    console.error('Error in deleteUser:', error);
+    return { success: false, message: 'Error: ' + error.toString() };
+  }
+}
